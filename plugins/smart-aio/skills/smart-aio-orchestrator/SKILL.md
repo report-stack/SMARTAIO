@@ -7,6 +7,8 @@ description: Smart AIOの会話用入口として、複数クライアントの�
 
 このSkillをSmart AIOの唯一の会話用入口にする。OpenAI APIは呼ばず、現在のCodexまたはChatGPTの会話で制作し、個別処理はSmart AIOプラグイン内のSkillsと同梱ランタイムだけを使う。
 
+記事制作の初回クライアント調査では通常版AIO記事か比較記事型AIO記事かを確認し、`article_type` を記事ごとに保持する。企画確認シートの `AIO記事型` と記事JSONの `aio_article_type` を一致させる。既存20列の企画確認シートは `prepare-plan-confirmation-migration` で4列を追加し、既存行へ通常版を明示してから使う。比較記事型では `$client-context` と `$source-retrieval` の市場調査から比較対象・軸を提案し、承認行をGoogle Sheetsから再読込して `verify-comparison-plan` で計画SHAと人の承認を確認する。執筆後は独立した品質レビュー、別実行の法務チェックを `verify-comparison-quality` と `verify-comparison-legal` で確認し、完成報告時は保存済みDoc本文のSHAと突合する。御社側の `FINAL_APPROVAL` と接続アカウント・社内承認者一覧の照合後だけ公開可能にする。詳細は [比較記事契約](../article-production/references/comparison-article-contract.md) に従う。
+
 ## 必須ルール
 
 Smart AIOに関する作業では、ファイル作成、ブラウザ操作、外部保存を始める前に、このSkillと振り分け先の全Skillを読み、使用するSkill名と担当工程を明示する。該当Skillの標準フローを手作業で代替してはならない。必要なSkillを実行していない、または実行証拠を残せない場合は `BLOCKED_SKILL_NOT_EXECUTED` として停止する。

@@ -96,6 +96,10 @@ export const STANDARD_PLAN_CONFIRMATION_SHEET_COLUMNS = Object.freeze([
   "記事ID",
   "記事URL",
   "最終更新日",
+  "AIO記事型",
+  "比較計画URL",
+  "比較計画要約",
+  "比較計画SHA256",
 ]);
 
 export const STANDARD_KEYWORD_SHEET_COLUMNS = Object.freeze(["No", "キーワード", "月間検索ボリューム", "難易度"]);
@@ -465,7 +469,7 @@ export function prepareClientProductionSheet(input) {
     human_confirmation_policy: Object.freeze({
       after_sheet_creation: Object.freeze([
         "記事制作シートの基本情報・カテゴリ・ピラーが方向性に合っているか",
-        "企画確認シートの記事トピック、種別、ピラー、クラスター、記事タイトル案、対策キーワード、検索意図、AI引用戦略が記事制作の方向性に合っているか",
+        "企画確認シートの記事トピック、種別、AIO記事型、比較計画の対象・軸、記事タイトル案、対策キーワード、検索意図、AI引用戦略が記事制作の方向性に合っているか",
         "サイトタイトル3案のどれを採用するか、または修正するか",
         "06_ニュースにニュース設定ひな型が無効状態で作成されているか",
       ]),
@@ -503,9 +507,10 @@ export function prepareClientProductionSheet(input) {
         columns: STANDARD_PLAN_CONFIRMATION_SHEET_COLUMNS,
         reference_origin: "株式会社ＥＧＮＩＴＥ様_記事制作計画シート gid=331054669",
         required_before_article_writing: true,
-        client_editable_columns: Object.freeze(["確認ステータス", "確認者", "確認日", "修正コメント"]),
-        system_managed_columns: Object.freeze(["制作順", "確認ID", "制作状態", "記事ID", "記事URL", "最終更新日"]),
+        client_editable_columns: Object.freeze(["確認ステータス", "確認者", "確認日", "修正コメント", "AIO記事型"]),
+        system_managed_columns: Object.freeze(["制作順", "確認ID", "制作状態", "記事ID", "記事URL", "最終更新日", "比較計画URL", "比較計画要約", "比較計画SHA256"]),
         type_values: Object.freeze(["ピラー", "クラスター"]),
+        article_type_values: Object.freeze(["STANDARD_AIO", "COMPARISON_AIO"]),
         type_policy: "種別はピラー（親テーマ）またはクラスター（子テーマ）のみを使い、ピラー列には親テーマ、クラスター列には派生テーマを入れる",
         approved_status_values: Object.freeze(["承認", "OK", "APPROVED"]),
         default_batch_size: 50,

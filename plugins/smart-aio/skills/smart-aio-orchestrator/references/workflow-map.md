@@ -10,6 +10,7 @@
 | 基本情報の作成 | `$smart-aio-intake`、`$client-context`、`$content-prompts` | `prepare-basic-info`、`validate-basic-info` |
 | サイトタイトルの作成 | `$smart-aio-intake`、`$content-prompts` | `prepare-site-title`、`validate-site-title` |
 | 記事案・本文 | `$article-production`、`$source-retrieval`、`$content-prompts` | `create-article-lifecycle`、`advance-article-lifecycle`、`plan-idea`、`prepare-idea`、`validate-ideas`、`AWAITING_ARTICLE_PLAN_CONFIRMATION`、`finalize-idea`、`prepare-article` |
+| 比較記事型AIO | `$smart-aio-intake`、`$client-context`、`$source-retrieval`、`$article-production`、`$article-quality-review` | 記事型選択、市場調査、`verify-comparison-plan`、`verify-comparison-quality`、`verify-comparison-legal`、御社側の `FINAL_APPROVAL` |
 | 記事カテゴリ・タグ・想定公開URL | `$article-production`、`$drive-sheets-output` | `resolve-article-category`、`validate-ideas`、`prepare-document-output`、`build-expected-article-url` |
 | 公式サイト公開記事との重複 | `$source-retrieval`、`$article-production` | `SITE_DUPLICATE_DECISION_REQUIRED`、`PROCEED_AS_NEW`、`CREATE_ALTERNATIVE` |
 | 段階別記事チェック | `$article-quality-review` | `prepare-stage-review`、`evaluate-stage-review`、`review-article`、`draft-workflow` |

@@ -4,6 +4,7 @@ import { reviewArticle } from "../../../article-quality-review/scripts/review_ar
 import { createAuditEvent, InMemoryWorkflowGuard } from "./workflow-guard.mjs";
 import { requireFinalApproval } from "./approval-gate.mjs";
 import { SMART_AIO_PLUGIN_VERSION } from "./version.mjs";
+import { requireArticleType, articleContentDigest, verifyComparisonPlan, verifyComparisonQualityReview, verifyComparisonLegalReview, verifyInternalApproverIdentity } from "./article-type.mjs";
 
 const AI_SCORE_WEIGHTS = Object.freeze({
   factuality: 25,
@@ -46,6 +47,7 @@ export async function runArticleDraftWorkflow(input, { guard = new InMemoryWorkf
   const clientId = requireText(input.client_id, "client_id");
   const articleId = requireText(input.article?.article_id, "article.article_id");
   const contentVersion = requireText(input.content_version, "content_version");
+  const articleType = requireArticleType(input.article_type);
   const userId = requireText(input.user_id, "user_id");
   const role = requireText(input.role, "role");
   const operation = "CREATE_ARTICLE_DRAFT";
@@ -64,6 +66,12 @@ export async function runArticleDraftWorkflow(input, { guard = new InMemoryWorkf
   }
 
   try {
+    const comparisonContext = articleType === "COMPARISON_AIO" ? {
+      client_id: clientId, article_id: articleId, content_version: contentVersion, content: input.content,
+      confirmation_id: input.article_plan_confirmation?.plan_confirmation_sheet?.confirmation_id,
+      comparison_plan: input.comparison_plan,
+    } : null;
+    if (comparisonContext) verifyComparisonPlan(input, comparisonContext);
     const preparation = await prepareArticleRun(input);
     if (["SITE_DUPLICATE_DECISION_REQUIRED", "ALTERNATIVE_ARTICLE_REQUIRED"].includes(preparation.status)) {
       const decisionRequired = preparation.status === "SITE_DUPLICATE_DECISION_REQUIRED";
@@ -137,6 +145,10 @@ export async function runArticleDraftWorkflow(input, { guard = new InMemoryWorkf
     const aiReview = normalizeAiReview(input.ai_review);
     const aiPass = aiReview.total_score >= Number(input.pass_score || 80);
     const passed = deterministicReview.deterministic_result === "PASS" && !deterministicReview.critical_violation && aiPass;
+    if (passed && comparisonContext) {
+      verifyComparisonQualityReview(input, comparisonContext);
+      verifyComparisonLegalReview(input, comparisonContext);
+    }
     const workflowStatus = passed ? "AI_REVIEW_PASSED_AWAITING_FINAL_APPROVAL" : "REVISE";
     const auditEvent = createAuditEvent({
       runId: lock.runId,
@@ -156,6 +168,8 @@ export async function runArticleDraftWorkflow(input, { guard = new InMemoryWorkf
     return Object.freeze({
       client_id: clientId,
       article_id: articleId,
+      article_type: articleType,
+      content_sha256: articleType === "COMPARISON_AIO" ? articleContentDigest(input.content) : null,
       smart_aio_plugin_version: SMART_AIO_PLUGIN_VERSION,
       run_id: lock.runId,
       idempotency_key: lock.idempotencyKey,
@@ -165,6 +179,10 @@ export async function runArticleDraftWorkflow(input, { guard = new InMemoryWorkf
       prompt_sha256: preparation.prompt_sha256,
       context_packet: preparation.context_packet,
       plan_review: preparation.plan_review,
+      comparison_plan: comparisonContext ? input.comparison_plan : null,
+      comparison_plan_approval: comparisonContext ? input.comparison_plan_approval : null,
+      comparison_quality_review: comparisonContext ? input.comparison_quality_review : null,
+      legal_review: comparisonContext ? input.legal_review : null,
       deterministic_review: deterministicReview,
       ai_review: aiReview,
       final_approval_required: true,
@@ -191,6 +209,16 @@ export function releaseArticleForPublication(draft, approvals, { now = new Date(
   if (Number(draft?.ai_review?.total_score) < requiredScore) throw new Error("AI_REVIEW_SCORE_TOO_LOW");
 
   const finalApproval = requireFinalApproval(approvals, draft);
+  if (requireArticleType(draft.article_type) === "COMPARISON_AIO") {
+    verifyInternalApproverIdentity(finalApproval, approvals.internal_approver_identity);
+    if (!draft.comparison_plan || !draft.comparison_plan_approval || !draft.comparison_quality_review || !draft.legal_review ||
+      !draft.content_sha256 || draft.comparison_quality_review.reviewed_content_sha256 !== draft.content_sha256 ||
+      draft.legal_review.reviewed_content_sha256 !== draft.content_sha256) throw new Error("COMPARISON_PUBLICATION_REVIEW_EVIDENCE_REQUIRED");
+    const readback = approvals.document_readback || {};
+    if (readback.reloaded_after_write !== true || readback.sha256 !== draft.content_sha256) {
+      throw new Error("COMPARISON_PUBLICATION_DOCUMENT_READBACK_REQUIRED");
+    }
+  }
   const publishAudit = createAuditEvent({
     runId: draft.run_id,
     userId: finalApproval.approver_user_id,

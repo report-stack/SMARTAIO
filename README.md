@@ -18,6 +18,8 @@ This folder is a workspace-plugin marketplace package for publishing Smart AIO t
 7. Set the installation policy for every target role or group to **Installed by default**. Do not leave Smart AIO at **Available**, because that can leave the desktop client at `installed: false` until each member installs it manually.
 8. Confirm any required connector or app permissions separately.
 9. Ask a target member to restart the ChatGPT desktop app, start a new local chat, select SMART AIO_clutch, and verify that Smart AIO reports `installed: true`, that `node --version` succeeds in the local executor, and that the bundled `verify` command returns `status=READY` before requesting article production.
+10. For an existing client, run `prepare-plan-confirmation-migration` and apply its U:X header and row updates to the client's `企画確認` sheet. Read back the updated sheet before using comparison mode; leave columns A:T intact.
+11. On a target member's account, exercise one normal article plan and one comparison article plan. Confirm that comparison drafting stops before human plan approval, and that completion and publication stop without independent quality review, separate legal review, final Google Doc readback, and an authorized internal final approver.
 
 ## Important Notes
 
@@ -28,4 +30,5 @@ This folder is a workspace-plugin marketplace package for publishing Smart AIO t
 - Treat `installed: false` as a deployment failure. Do not attempt to replace the missing runtime by manually reproducing its steps in the conversation.
 - A clean-device acceptance test requires `installed: true`, a successful `node --version`, and a bundled `verify` result of `status=READY`. Seeing the Skills or bundled files alone is not execution evidence.
 - Installing the plugin does not grant Google Drive, Sheets, or other connector access by itself. Each required app or connector permission must be enabled for the target role, and each member may need to authorize their account.
+- Comparison mode requires live Google Sheets row readback, Google Docs document readback, and an internal approver registry. The bundled Node.js checks consume evidence supplied by the connected workflow; their local success alone does not prove that those external reads occurred.
 - IDE extensions do not support plugins. Use supported ChatGPT surfaces, ChatGPT desktop Codex, or Codex CLI.

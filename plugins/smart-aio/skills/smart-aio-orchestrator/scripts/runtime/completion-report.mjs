@@ -2,6 +2,8 @@ import { verifyArticleVisualPersistence } from "./image-persistence.mjs";
 import { requireStandardClientRunAudit, verifyArticleDocumentReadbackEvidence } from "./standard-run-audit.mjs";
 import { verifyInternalLinkGraph, verifyStructuredMarkupOutput } from "./content-optimization.mjs";
 import { requireCurrentSmartAioPluginVersion } from "./version.mjs";
+import { requireArticleType, articleContentDigest, verifyComparisonPlan, verifyComparisonQualityReview, verifyComparisonLegalReview, verifyInternalApproverIdentity } from "./article-type.mjs";
+import { requireApprovedDecision } from "./approval-gate.mjs";
 
 const SMARTAIO_PRODUCTION_ROOT_URL = "https://drive.google.com/drive/folders/0AJAK01qgUBq4Uk9PVA";
 
@@ -191,6 +193,10 @@ export function prepareArticleCompletionReport(input = {}) {
   const smartAioPluginVersion = requireCurrentSmartAioPluginVersion(input.smart_aio_plugin_version ?? input.runtime?.smart_aio_plugin_version);
   const clientId = requireText(input.client_id, "client_id");
   const articleId = requireText(input.article_id, "article_id");
+  const articleType = requireArticleType(input.article_type);
+  if (input.article_json?.aio_article_type !== articleType) {
+    throw new Error("COMPLETION_REPORT_ARTICLE_TYPE_JSON_MISMATCH");
+  }
   const title = requireText(input.title, "title");
   const metaDescription = requireText(input.meta_description ?? input["メタディスクリプション"], "meta_description");
   const publicUrl = requireText(input.public_url ?? input["公開URL"], "public_url");
@@ -237,10 +243,47 @@ export function prepareArticleCompletionReport(input = {}) {
   });
   const productionSheetUrl = requireGoogleUrl(input.updated_sheet_url ?? input.production_sheet_url, "updated_sheet_url", /^\/spreadsheets\/d\//);
   const driveScopeEvidence = requireDriveScopeEvidence(input, driveFolderUrl, imageFolderUrl, productionSheetUrl, articleId);
-  const standardRunAudit = requireStandardClientRunAudit(input.standard_run_audit, { client_id: clientId, article_id: articleId });
+  let comparisonEvidence = null;
+  if (articleType === "COMPARISON_AIO") {
+    const comparison = input.comparison_evidence || {};
+    if (!comparison.article_plan_confirmation) throw new Error("COMPLETION_REPORT_COMPARISON_PLAN_CONFIRMATION_REQUIRED");
+    const contentVersion = requireText(input.content_version, "content_version");
+    if (input.article_json?.aio_article_type !== articleType || input.article_json?.content_version !== contentVersion) {
+      throw new Error("COMPLETION_REPORT_COMPARISON_ARTICLE_JSON_MISMATCH");
+    }
+    const readback = comparison.document_text_readback || {};
+    if (readback.reloaded_after_write !== true || readback.document_id !== documentPersistence.document_id ||
+      articleContentDigest(readback.content) !== documentPersistence.sha256) {
+      throw new Error("COMPLETION_REPORT_COMPARISON_DOCUMENT_TEXT_MISMATCH");
+    }
+    const context = { client_id: clientId, article_id: articleId, content_version: contentVersion, content: readback.content,
+      confirmation_id: comparison.article_plan_confirmation?.plan_confirmation_sheet?.confirmation_id,
+      comparison_plan: comparison.comparison_plan };
+    verifyComparisonPlan(comparison, context);
+    verifyComparisonQualityReview(comparison, context);
+    verifyComparisonLegalReview(comparison, context);
+    if (input.article_json.comparison_plan_sha256 !== comparison.comparison_plan_approval?.plan_confirmation_sheet?.comparison_plan_sha256 ||
+      input.article_json.comparison_plan_url !== comparison.comparison_plan_approval?.plan_confirmation_sheet?.comparison_plan_url) {
+      throw new Error("COMPLETION_REPORT_COMPARISON_PLAN_JSON_MISMATCH");
+    }
+    comparisonEvidence = Object.freeze({
+      content_version: contentVersion,
+      final_content_sha256: documentPersistence.sha256,
+      comparison_plan_sha256: input.article_json.comparison_plan_sha256,
+      quality_review_run_id: comparison.comparison_quality_review.review_run_id,
+      legal_review_run_id: comparison.legal_review.review_run_id,
+    });
+  }
+  const standardRunAudit = requireStandardClientRunAudit(input.standard_run_audit, { client_id: clientId, article_id: articleId, article_type: articleType });
   const updatedSheetName = String(input.updated_sheet_name || "記事一覧").trim() || "記事一覧";
   const updatedRange = String(input.updated_range || "").trim();
   const workflowStatus = String(input.workflow_status || "AWAITING_FINAL_APPROVAL").trim();
+  if (articleType === "COMPARISON_AIO" && workflowStatus === "READY_TO_PUBLISH") {
+    const finalApproval = requireApprovedDecision(input.final_approval, {
+      client_id: clientId, article_id: articleId, content_version: comparisonEvidence.content_version, stage: "FINAL_APPROVAL",
+    });
+    verifyInternalApproverIdentity(finalApproval, input.internal_approver_identity);
+  }
   const updateLabel = updatedRange ? `${updatedSheetName} ${updatedRange}` : updatedSheetName;
 
   return Object.freeze({
@@ -248,6 +291,8 @@ export function prepareArticleCompletionReport(input = {}) {
     smart_aio_plugin_version: smartAioPluginVersion,
     client_id: clientId,
     article_id: articleId,
+    article_type: articleType,
+    comparison_evidence: comparisonEvidence,
     title,
     document_url: documentUrl,
     drive_folder_url: driveFolderUrl,

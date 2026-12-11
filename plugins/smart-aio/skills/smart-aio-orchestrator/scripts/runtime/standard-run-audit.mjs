@@ -1,3 +1,5 @@
+import { requireArticleType } from "./article-type.mjs";
+
 const STANDARD_CLIENT_RUN_CHECKPOINTS = Object.freeze([
   Object.freeze({ key: "smartaio_client_folder_direct_child", stage: "ONBOARDING", description: "SMARTAIO本番Drive直下に対象クライアントフォルダーがある" }),
   Object.freeze({ key: "folder_structure_verified", stage: "ONBOARDING", description: "顧客フォルダー7件だけが作成されている" }),
@@ -25,6 +27,14 @@ const STANDARD_CLIENT_RUN_CHECKPOINTS = Object.freeze([
   Object.freeze({ key: "cluster_sheet_updated", stage: "OUTPUT", description: "クラスターシートに対象記事行が追加されている" }),
   Object.freeze({ key: "central_article_index_updated", stage: "OUTPUT", description: "中央の記事台帳に対象記事の索引・監査行がある" }),
   Object.freeze({ key: "audit_log_recorded", stage: "AUDIT", description: "実行履歴にrun_id、client_id、article_id、結果が記録されている" }),
+]);
+
+const COMPARISON_CLIENT_RUN_CHECKPOINTS = Object.freeze([
+  Object.freeze({ key: "comparison_market_research_verified", stage: "KW_RESEARCH", description: "市場調査の公式情報と確認日が記録されている" }),
+  Object.freeze({ key: "comparison_plan_human_approved", stage: "ARTICLE_PLAN", description: "比較対象と比較軸の承認行を再読込している" }),
+  Object.freeze({ key: "comparison_quality_review_verified", stage: "QUALITY_REVIEW", description: "独立した品質レビューが最終本文に合格している" }),
+  Object.freeze({ key: "comparison_legal_review_verified", stage: "LEGAL_REVIEW", description: "別実行の法務チェックが最終本文に合格している" }),
+  Object.freeze({ key: "comparison_final_document_digest_verified", stage: "OUTPUT", description: "品質・法務レビュー対象と保存済みDoc本文のSHAが一致する" }),
 ]);
 
 function requireText(value, field) {
@@ -337,12 +347,16 @@ export function auditStandardClientRun(input = {}) {
   const clientId = requireText(input.client_id, "client_id");
   const articleId = requireText(input.article_id, "article_id");
   const passed = checkpointPassSet(input);
-  const missing = STANDARD_CLIENT_RUN_CHECKPOINTS.filter((item) => !passed.has(item.key));
+  const comparison = requireArticleType(input.article_type) === "COMPARISON_AIO";
+  const required = comparison ? [...STANDARD_CLIENT_RUN_CHECKPOINTS, ...COMPARISON_CLIENT_RUN_CHECKPOINTS] : STANDARD_CLIENT_RUN_CHECKPOINTS;
+  const missing = required.filter((item) => !passed.has(item.key));
   return Object.freeze({
-    status: missing.length ? "STANDARD_CLIENT_RUN_AUDIT_REQUIRED" : "STANDARD_CLIENT_RUN_AUDIT_PASS",
+    status: missing.length ? (comparison ? "COMPARISON_CLIENT_RUN_AUDIT_REQUIRED" : "STANDARD_CLIENT_RUN_AUDIT_REQUIRED")
+      : (comparison ? "COMPARISON_CLIENT_RUN_AUDIT_PASS" : "STANDARD_CLIENT_RUN_AUDIT_PASS"),
     client_id: clientId,
     article_id: articleId,
-    required_checkpoints: STANDARD_CLIENT_RUN_CHECKPOINTS,
+    article_type: comparison ? "COMPARISON_AIO" : "STANDARD_AIO",
+    required_checkpoints: required,
     missing_checkpoints: Object.freeze(missing),
     completion_report_allowed: missing.length === 0,
     failure_stage: missing[0]?.stage || null,
@@ -353,24 +367,25 @@ export function requireStandardClientRunAudit(input = {}, expected = {}) {
   const hasRawEvidence = Array.isArray(input?.actual_checkpoints)
     || (input?.evidence && typeof input.evidence === "object" && !Array.isArray(input.evidence));
   if (!hasRawEvidence) throw new Error("COMPLETION_REPORT_STANDARD_RUN_AUDIT_EVIDENCE_REQUIRED");
-  const audit = auditStandardClientRun(input);
+  const audit = auditStandardClientRun({ ...input, article_type: expected.article_type || input.article_type });
   const clientId = requireText(expected.client_id ?? audit.client_id, "client_id");
   const articleId = requireText(expected.article_id ?? audit.article_id, "article_id");
   if (String(audit.client_id || "").trim() !== clientId) throw new Error("STANDARD_RUN_AUDIT_CLIENT_SCOPE_MISMATCH");
   if (String(audit.article_id || "").trim() !== articleId) throw new Error("STANDARD_RUN_AUDIT_ARTICLE_SCOPE_MISMATCH");
-  if (audit.status !== "STANDARD_CLIENT_RUN_AUDIT_PASS" || audit.completion_report_allowed !== true) {
+  if (!audit.status.endsWith("_PASS") || audit.completion_report_allowed !== true) {
     const missing = (audit.missing_checkpoints || []).map((item) => item.key).join(",");
     throw new Error(`COMPLETION_REPORT_STANDARD_RUN_AUDIT_REQUIRED:${missing}`);
   }
   return Object.freeze({
-    status: "STANDARD_CLIENT_RUN_AUDIT_PASS",
+    status: audit.status,
     client_id: clientId,
     article_id: articleId,
-    required_checkpoints: audit.required_checkpoints || STANDARD_CLIENT_RUN_CHECKPOINTS,
+    article_type: audit.article_type,
+    required_checkpoints: audit.required_checkpoints,
     missing_checkpoints: Object.freeze([]),
     completion_report_allowed: true,
     failure_stage: null,
   });
 }
 
-export { STANDARD_CLIENT_RUN_CHECKPOINTS };
+export { STANDARD_CLIENT_RUN_CHECKPOINTS, COMPARISON_CLIENT_RUN_CHECKPOINTS };

@@ -7,6 +7,14 @@ description: Smart AIOで検索実測とKW選定、独自性と骨子のAIレビ
 
 OpenAI APIを使わず、現在のCodexまたはChatGPTの会話内で企画と本文を作成する。保護プロンプトは変更せず、新システムの情報を別のコンテキストとして扱う。
 
+## 記事型の分岐
+
+`article_type=STANDARD_AIO` は従来の制作手順を使う。`article_type=COMPARISON_AIO` はクライアント調査後に市場調査を追加し、調査AIが比較対象、同じ基準で適用できる比較軸、読者の疑問、記事独自の切り口、各サービスの公式一次情報を提案する。クライアントの商品・サービスを比較対象に1件含める。比較対象と比較軸を人が承認し、記事IDと版に紐付いた承認証拠を読み戻すまで本文を作らない。未確認の項目は推測で埋めず、確認できない旨を示す。
+
+比較記事の執筆は制作AIが担当する。各見出しでは結論、理由、具体例、結論の順を基本にし、見出しと本文の一致、主語・目的語、前後のつながりを確認する。抽象的な一般論、不自然な日本語、同じ文末の連続、読点や「や」による過度な並列を避け、4項目以上は原則として箇条書きか表にする。読者の疑問には記事内で答え、公式サイトへの確認だけで説明を省略しない。出典は監査用データに記録し、他サイトの文章を直接引用・転載しない。各サービスには承認済みの同じ比較軸を使い、クライアントだけを不自然に優位に見せない。
+
+本文生成後は制作AIと異なる `Smart AIO独立レビューAI` が比較記事の品質を判定する。続いて品質評価AIとも異なる法務チェックAIが比較表現、根拠、権利・転載、評判への影響を確認する。未解決の指摘があれば修正・再チェックする。法務チェックは御社側の最終承認を代替しない。比較記事は品質と法務の両方が合格し、御社側の担当者が `FINAL_APPROVAL` を記録した後だけ公開可能にする。実行証拠の形式は [比較記事契約](references/comparison-article-contract.md) に従う。
+
 ## 5段階の実行順序
 
 1. **KW選定と調査**: 検索実測、候補KW、上位構成、読者の疑問を記録する。実測日と根拠がない候補は次へ進めない。
@@ -42,6 +50,7 @@ node scripts/article_workflow.mjs analyze input.json
 node ../smart-aio-orchestrator/scripts/smart_aio_orchestrator.mjs create-article-lifecycle input.json
 node ../smart-aio-orchestrator/scripts/smart_aio_orchestrator.mjs advance-article-lifecycle input.json
 node ../smart-aio-orchestrator/scripts/smart_aio_orchestrator.mjs prepare-plan-confirmation-sheet input.json
+node ../smart-aio-orchestrator/scripts/smart_aio_orchestrator.mjs prepare-plan-confirmation-migration input.json
 node ../smart-aio-orchestrator/scripts/smart_aio_orchestrator.mjs validate-plan-confirmation-candidates input.json
 node ../smart-aio-orchestrator/scripts/smart_aio_orchestrator.mjs select-next-approved-plan input.json
 node ../smart-aio-orchestrator/scripts/smart_aio_orchestrator.mjs prepare-additional-plan-confirmation-ideas input.json

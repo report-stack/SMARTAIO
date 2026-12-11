@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 
 const STAGE_ROLES = Object.freeze({
-  FINAL_APPROVAL: new Set(["admin", "reviewer", "publisher", "human-approver"]),
+  FINAL_APPROVAL: new Set(["admin", "reviewer", "publisher", "human-approver", "internal-approver"]),
 });
 
 const FINAL_DECISIONS = new Set(["APPROVED", "REJECTED"]);
@@ -40,6 +40,7 @@ export function normalizeApprovalDecision(input, expected = {}) {
     approval_status: approvalStatus,
     approver_user_id: requireText(input.approver_user_id, "approval.approver_user_id"),
     approver_role: approverRole,
+    ...(input.approver_organization ? { approver_organization: requireText(input.approver_organization, "approval.approver_organization") } : {}),
     content_version: requireText(input.content_version, "approval.content_version"),
     reason: String(input.reason || "").trim(),
     approved_at: new Date(approvedAt).toISOString(),

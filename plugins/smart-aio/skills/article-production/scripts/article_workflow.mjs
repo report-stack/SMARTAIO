@@ -13,6 +13,7 @@ import {
   TITLE_REFINEMENT_VERSION,
 } from "./title_quality.mjs";
 import { mapArticleSheetUpdates } from "../../smart-aio-orchestrator/scripts/runtime/article-sheet-layout.mjs";
+import { requireArticleType, resolvePersistedArticleType, verifyComparisonPlan } from "../../smart-aio-orchestrator/scripts/runtime/article-type.mjs";
 
 export { analyzeTitleQuality, TITLE_REFINEMENT_VERSION } from "./title_quality.mjs";
 
@@ -103,6 +104,10 @@ function normalizeArticlePlanConfirmation(value, clientId, article = {}) {
   if (!allowedStatuses.has(status) && !allowedStatuses.has(String(sheetEvidence.confirmation_status || sheetEvidence.status || "").trim())) {
     throw new Error("ARTICLE_PLAN_CONFIRMATION_SHEET_APPROVAL_REQUIRED");
   }
+  const articleType = confirmation.article_type || sheetEvidence.article_type || "";
+  if (articleType && confirmation.article_type && sheetEvidence.article_type && confirmation.article_type !== sheetEvidence.article_type) {
+    throw new Error("ARTICLE_TYPE_PLAN_MISMATCH");
+  }
   return Object.freeze({
     confirmed: true,
     client_id: clientId,
@@ -110,6 +115,7 @@ function normalizeArticlePlanConfirmation(value, clientId, article = {}) {
     title: expectedTitle || null,
     article_category: expectedCategory || null,
     hashtags: expectedHashtags || null,
+    article_type: articleType || null,
     user_id: requireText(confirmation.user_id, "article_plan_confirmation.user_id"),
     confirmed_at: String(confirmation.confirmed_at || "").trim() || null,
     note: String(confirmation.note || "").trim() || null,
@@ -121,6 +127,13 @@ function normalizeArticlePlanConfirmation(value, clientId, article = {}) {
       confirmation_status: String(sheetEvidence.confirmation_status || sheetEvidence.status || "").trim(),
       confirmed_by: String(sheetEvidence.confirmed_by || sheetEvidence.approved_by || confirmation.user_id || "").trim(),
       confirmed_at: String(sheetEvidence.confirmed_at || sheetEvidence.approved_at || confirmation.confirmed_at || "").trim() || null,
+      confirmation_id: String(sheetEvidence.confirmation_id || "").trim() || null,
+      article_type: articleType || null,
+      comparison_plan_url: String(sheetEvidence.comparison_plan_url || "").trim() || null,
+      comparison_plan_sha256: String(sheetEvidence.comparison_plan_sha256 || "").trim() || null,
+      readback_method: sheetEvidence.readback_method || null,
+      reloaded_after_write: sheetEvidence.reloaded_after_write === true,
+      readback_at: sheetEvidence.readback_at || null,
     }),
   });
 }
@@ -681,6 +694,11 @@ function collectOldYears(value, currentYear) {
 
 export function validateStandardArticleIdeaOutput({
   client_id,
+  article_type,
+  content_version,
+  market_research,
+  comparison_plan,
+  comparison_plan_approval,
   ideas = [],
   existingArticles = [],
   publishedSiteArticles = [],
@@ -691,6 +709,7 @@ export function validateStandardArticleIdeaOutput({
   currentYear = new Date().getFullYear(),
 }) {
   const clientId = requireText(client_id, "client_id");
+  const articleType = requireArticleType(article_type);
   assertClientRecords(existingArticles, clientId, "existingArticles");
   assertClientRecords(publishedSiteArticles, clientId, "publishedSiteArticles");
   const values = Array.isArray(ideas) ? ideas.filter(Boolean) : [];
@@ -770,9 +789,19 @@ export function validateStandardArticleIdeaOutput({
       articleCategory: firstIdea.articleCategory,
       hashtags: firstIdea.hashtags,
     });
+  if (planConfirmation && planConfirmation.article_type !== articleType) throw new Error("ARTICLE_TYPE_PLAN_MISMATCH");
+  if (articleType === "COMPARISON_AIO" && planConfirmation) verifyComparisonPlan({
+    market_research, comparison_plan, comparison_plan_approval, article_plan_confirmation: planConfirmation,
+  }, {
+    client_id: clientId,
+    article_id: planConfirmation.article_id,
+    confirmation_id: requireText(planConfirmation.plan_confirmation_sheet.confirmation_id, "confirmation_id"),
+    content_version: requireText(content_version, "content_version"),
+  });
 
   return Object.freeze({
     client_id: clientId,
+    article_type: articleType,
     status: errors.length
       ? "RETRY_REQUIRED"
       : siteDuplicateDecisions.length
@@ -945,8 +974,10 @@ export function allocateStandardArticleId(input = {}) {
 
 export async function finalizeStandardArticleIdeaOutput(input) {
   const clientId = requireText(input.client_id, "client_id");
+  const articleType = requireArticleType(input.article_type);
   const validation = input.validation || validateStandardArticleIdeaOutput(input);
   if (String(validation.client_id || "") !== clientId) throw new Error("CROSS_CLIENT_DATA_DETECTED:idea_validation");
+  if (validation.article_type !== articleType) throw new Error("ARTICLE_TYPE_VALIDATION_MISMATCH");
   if (validation.status !== "VALID") throw new Error("ARTICLE_IDEA_VALIDATION_REQUIRED");
   const idea = validation.ideas[0];
   if (!idea) throw new Error("ARTICLE_IDEA_REQUIRED");
@@ -966,6 +997,13 @@ export async function finalizeStandardArticleIdeaOutput(input) {
   );
   const jsonData = {
     id: articleId,
+    aio_article_type: articleType,
+    content_version: String(input.content_version || "v1").trim(),
+    ...(articleType === "COMPARISON_AIO" ? {
+      comparison_plan_url: requireText(validation.plan_confirmation?.plan_confirmation_sheet?.comparison_plan_url, "comparison_plan_url"),
+      comparison_plan_sha256: requireText(validation.plan_confirmation?.plan_confirmation_sheet?.comparison_plan_sha256, "comparison_plan_sha256"),
+      comparison_plan_confirmation_id: requireText(validation.plan_confirmation?.plan_confirmation_sheet?.confirmation_id, "confirmation_id"),
+    } : {}),
     category: idea.category || "",
     title: idea.title || "",
     summary: metaDescription,
@@ -1006,6 +1044,7 @@ export async function finalizeStandardArticleIdeaOutput(input) {
   return Object.freeze({
     client_id: clientId,
     article_id: articleId,
+    article_type: articleType,
     status: "READY_FOR_ARTICLE_ID_FOLDER_AND_JSON_OUTPUT",
     article_folder_name: articleId,
     json_file_name: `${articleId}.json`,
@@ -1046,6 +1085,14 @@ export async function prepareArticleRun(input) {
   const contentVersion = requireText(input.content_version, "content_version");
   const articlePlanConfirmation = normalizeArticlePlanConfirmation(input.article_plan_confirmation, clientId, article);
   if (!articlePlanConfirmation) throw new Error("ARTICLE_PLAN_CONFIRMATION_REQUIRED");
+  const articleType = resolvePersistedArticleType(input, article, articlePlanConfirmation);
+  if (article.content_version && article.content_version !== contentVersion) throw new Error("ARTICLE_CONTENT_VERSION_MISMATCH");
+  if (articleType === "COMPARISON_AIO") verifyComparisonPlan({ ...input, article_plan_confirmation: articlePlanConfirmation }, {
+    client_id: clientId,
+    article_id: requireText(article.article_id, "article_id"),
+    confirmation_id: requireText(articlePlanConfirmation.plan_confirmation_sheet.confirmation_id, "confirmation_id"),
+    content_version: contentVersion,
+  });
   const planReview = requireAiPlanReview(input.plan_review, {
     client_id: clientId,
     article_id: requireText(article.article_id, "article_id"),
@@ -1061,9 +1108,14 @@ export async function prepareArticleRun(input) {
   });
   const internalLinks = selectInternalLinkCandidates({ client_id: clientId, candidate: article, existingArticles, limit: input.internalLinkLimit || 5 });
   const prompt = await buildStandardArticleWritingPrompt({ article });
+  const contentPrompt = articleType === "COMPARISON_AIO" ? `${prompt.content_prompt}
+
+# 比較記事型AIOの追加制作条件
+承認済みの比較対象と比較軸を各サービスへ同じ基準で適用し、クライアントサービスを不自然に優位に見せない。各見出しでは結論、理由、具体例、結論の流れを基本とし、主語と目的語を明確にする。確認済みの一次情報だけで具体的に説明し、参照元の文章を転載しない。読者の疑問を本文で解決し、公式サイトへの確認だけに説明を委ねない。4項目以上の列挙は箇条書きにする。` : prompt.content_prompt;
   return {
     client_id: clientId,
     article_id: requireText(article.article_id, "article_id"),
+    article_type: articleType,
     content_version: contentVersion,
     plan_review: planReview,
     status: duplicateCheck.status === "BLOCKED"
@@ -1074,12 +1126,18 @@ export async function prepareArticleRun(input) {
           ? "ALTERNATIVE_ARTICLE_REQUIRED"
           : "READY_FOR_CHAT_GENERATION",
     ...prompt,
+    content_prompt: contentPrompt,
     context_packet: {
       approved_sources: sources,
       internal_link_candidates: internalLinks,
       duplicate_check: duplicateCheck,
       site_duplicate_decision: siteDuplicateDecision,
       article_plan_confirmation: articlePlanConfirmation,
+      ...(articleType === "COMPARISON_AIO" ? {
+        market_research: input.market_research,
+        comparison_plan: input.comparison_plan,
+        comparison_plan_approval: input.comparison_plan_approval,
+      } : {}),
     },
     execution_rule: "Generate in the current Codex/ChatGPT conversation. Do not call the OpenAI API.",
   };

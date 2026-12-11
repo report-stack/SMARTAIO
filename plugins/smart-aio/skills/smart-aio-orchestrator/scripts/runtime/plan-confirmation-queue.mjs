@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { analyzeDuplicateRisk, normalizeStandardSlug } from "../../../article-production/scripts/article_workflow.mjs";
 import { STANDARD_PLAN_CONFIRMATION_SHEET_COLUMNS } from "./system-contract.mjs";
+import { requireArticleType, comparisonPlanDigest } from "./article-type.mjs";
 
 const APPROVED_STATUSES = Object.freeze(["OK", "承認", "APPROVED"]);
 const TERMINAL_PRODUCTION_STATUSES = Object.freeze(["制作済み", "完了", "DONE", "COMPLETED", "FINAL_APPROVAL待ち", "最終承認待ち"]);
@@ -93,6 +94,7 @@ export function normalizePlanConfirmationRow(raw = {}, index = 0) {
   const productionStatus = cell(raw, "制作状態") || cell(raw, "production_status");
   const articleId = cell(raw, "記事ID") || cell(raw, "article_id");
   const articleUrl = cell(raw, "記事URL") || cell(raw, "article_url");
+  const articleType = cell(raw, "AIO記事型") || cell(raw, "article_type");
   return Object.freeze({
     row: rowNumber,
     production_order: Number.isInteger(order) && order > 0 ? order : index + 1,
@@ -115,6 +117,10 @@ export function normalizePlanConfirmationRow(raw = {}, index = 0) {
     article_id: articleId,
     article_url: articleUrl,
     updated_at: cell(raw, "最終更新日") || cell(raw, "updated_at"),
+    article_type: articleType || null,
+    comparison_plan_url: cell(raw, "比較計画URL") || cell(raw, "comparison_plan_url"),
+    comparison_plan_summary: cell(raw, "比較計画要約") || cell(raw, "comparison_plan_summary"),
+    comparison_plan_sha256: cell(raw, "比較計画SHA256") || cell(raw, "comparison_plan_sha256"),
   });
 }
 
@@ -289,6 +295,15 @@ export function selectNextApprovedPlan(input = {}) {
       approved_count: approved.length,
     });
   }
+  const articleType = requireArticleType(next.article_type);
+  if (articleType === "COMPARISON_AIO") {
+    if (!input.comparison_plan || typeof input.comparison_plan !== "object") throw new Error("COMPARISON_PLAN_REQUIRED");
+    if (!next.confirmation_id || !next.confirmed_by || !next.confirmed_at || !next.comparison_plan_url ||
+      !next.comparison_plan_summary || !next.comparison_plan_sha256) throw new Error("COMPARISON_PLAN_ROW_INCOMPLETE");
+    if (next.comparison_plan_sha256 !== comparisonPlanDigest(input.comparison_plan)) throw new Error("COMPARISON_PLAN_SHA256_MISMATCH");
+    if (input.plan_sheet_readback?.method !== "GOOGLE_SHEETS_RANGE" || input.plan_sheet_readback?.reloaded_after_write !== true ||
+      !input.plan_sheet_readback?.readback_at) throw new Error("COMPARISON_PLAN_SHEET_READBACK_REQUIRED");
+  }
   const duplicateValidation = validatePlanConfirmationCandidates({
     client_id: clientId,
     plan_confirmation_rows: [next],
@@ -317,6 +332,7 @@ export function selectNextApprovedPlan(input = {}) {
       article_category: candidate.articleCategory,
       hashtags: candidate.basicInfo.hashtags,
       type: next.type,
+      article_type: articleType,
       pillar: next.pillar,
       cluster: next.cluster,
       main_keyword: candidate.basicInfo.mainKeyword,
@@ -333,6 +349,7 @@ export function selectNextApprovedPlan(input = {}) {
       : "AWAITING_ARTICLE_CREATION_USER_CONFIRMATION",
     selection_policy: "APPROVED_ROWS_IN_PRODUCTION_ORDER",
     next_plan: next,
+    article_type: articleType,
     article_candidate: candidate,
     article_creation_user_confirmation: creationConfirmation,
     article_plan_confirmation: Object.freeze({
@@ -342,6 +359,7 @@ export function selectNextApprovedPlan(input = {}) {
       title: next.title,
       article_category: next.article_category,
       hashtags: next.hashtags,
+      article_type: articleType,
       user_id: next.confirmed_by || "client-confirmation-sheet",
       confirmed_at: next.confirmed_at || null,
       plan_confirmation_sheet: Object.freeze({
@@ -351,8 +369,46 @@ export function selectNextApprovedPlan(input = {}) {
         confirmation_status: next.confirmation_status,
         confirmed_by: next.confirmed_by || "client-confirmation-sheet",
         confirmed_at: next.confirmed_at || null,
+        confirmation_id: next.confirmation_id,
+        article_type: articleType,
+        comparison_plan_url: next.comparison_plan_url || null,
+        comparison_plan_sha256: next.comparison_plan_sha256 || null,
+        ...(articleType === "COMPARISON_AIO" ? {
+          readback_method: "GOOGLE_SHEETS_RANGE",
+          reloaded_after_write: true,
+          readback_at: input.plan_sheet_readback.readback_at,
+        } : {}),
       }),
     }),
+    ...(articleType === "COMPARISON_AIO" ? {
+      comparison_plan_approval: Object.freeze({
+        client_id: clientId,
+        article_id: next.article_id || "",
+        confirmation_id: next.confirmation_id,
+        content_version: String(input.content_version || "v1"),
+        status: "APPROVED",
+        approved_actor_type: "HUMAN",
+        approved_by: next.confirmed_by,
+        approved_at: next.confirmed_at,
+        service_ids: input.comparison_plan.services.map((service) => service.service_id),
+        axis_ids: input.comparison_plan.axes.map((axis) => axis.axis_id),
+        plan_confirmation_sheet: {
+          sheet_name: "企画確認",
+          production_sheet_url: productionSheetUrl,
+          row: next.row,
+          confirmation_id: next.confirmation_id,
+          article_type: articleType,
+          confirmation_status: next.confirmation_status,
+          confirmed_by: next.confirmed_by,
+          confirmed_at: next.confirmed_at,
+          comparison_plan_url: next.comparison_plan_url,
+          comparison_plan_sha256: next.comparison_plan_sha256,
+          readback_method: "GOOGLE_SHEETS_RANGE",
+          reloaded_after_write: true,
+          readback_at: input.plan_sheet_readback.readback_at,
+        },
+      }),
+    } : {}),
     duplicate_validation: result,
   });
 }
@@ -370,11 +426,47 @@ export function preparePlanConfirmationSheet(input = {}) {
     data_start_row: 2,
     default_row_count: 50,
     approval_status_values: APPROVED_STATUSES,
-    editable_columns: Object.freeze(["確認ステータス", "確認者", "確認日", "修正コメント"]),
-    system_columns: Object.freeze(["制作順", "確認ID", "制作状態", "記事ID", "記事URL", "最終更新日"]),
+    editable_columns: Object.freeze(["確認ステータス", "確認者", "確認日", "修正コメント", "AIO記事型"]),
+    system_columns: Object.freeze(["制作順", "確認ID", "制作状態", "記事ID", "記事URL", "最終更新日", "比較計画URL", "比較計画要約", "比較計画SHA256"]),
     type_values: Object.freeze(["ピラー", "クラスター"]),
+    article_type_values: Object.freeze(["STANDARD_AIO", "COMPARISON_AIO"]),
     type_policy: "種別はピラー（親テーマ）またはクラスター（子テーマ）のみ。クラスター行はピラー列で親テーマ、クラスター列で派生テーマを示す。",
     queue_policy: "確認ステータスがOK/承認/APPROVEDで、制作状態が未完了かつ記事URLが空の行を、制作順の昇順で1件ずつ処理する",
+  });
+}
+
+export function preparePlanConfirmationMigration(input = {}) {
+  const clientId = requireText(input.client_id, "client_id");
+  const productionSheetUrl = requireText(input.production_sheet_url, "production_sheet_url");
+  const headers = input.headers || [];
+  const current = STANDARD_PLAN_CONFIRMATION_SHEET_COLUMNS;
+  if (JSON.stringify(headers) === JSON.stringify(current)) return Object.freeze({
+    client_id: clientId, production_sheet_url: productionSheetUrl, status: "NO_MIGRATION_REQUIRED", header_updates: null,
+    row_updates: Object.freeze([]), article_json_updates: Object.freeze([]),
+  });
+  if (JSON.stringify(headers) !== JSON.stringify(current.slice(0, 20))) {
+    throw new Error("PLAN_CONFIRMATION_MIGRATION_HEADERS_UNEXPECTED");
+  }
+  const rows = input.rows || [];
+  validateRowsScope(rows, clientId);
+  const normalized = rows.map(normalizePlanConfirmationRow);
+  const rowUpdates = normalized.filter((row) => row.topic || row.title || row.article_id).map((row) => Object.freeze({
+    row: row.row,
+    range: `企画確認!U${row.row}:X${row.row}`,
+    values: Object.freeze(["STANDARD_AIO", "", "", ""]),
+  }));
+  const jsonUpdates = normalized.filter((row) => row.article_id).map((row) => Object.freeze({
+    article_id: row.article_id, aio_article_type: "STANDARD_AIO", confirmation_id: row.confirmation_id,
+  }));
+  return Object.freeze({
+    client_id: clientId,
+    production_sheet_url: productionSheetUrl,
+    status: "READY_FOR_PLAN_CONFIRMATION_MIGRATION",
+    header_updates: Object.freeze({ range: "企画確認!U1:X1", values: current.slice(20) }),
+    row_updates: Object.freeze(rowUpdates),
+    article_json_updates: Object.freeze(jsonUpdates),
+    preservation_rule: "Do not change columns A:T or existing article JSON fields other than aio_article_type.",
+    readback_requirements: Object.freeze({ headers: current, row_count: rowUpdates.length, check_existing_columns_unchanged: true }),
   });
 }
 
@@ -431,6 +523,10 @@ export function prepareAdditionalPlanConfirmationIdeas(input = {}) {
       "記事ID": "",
       "記事URL": "",
       "最終更新日": "",
+      "AIO記事型": requireArticleType(seed.article_type || input.article_type),
+      "比較計画URL": String(seed.comparison_plan_url || ""),
+      "比較計画要約": String(seed.comparison_plan_summary || ""),
+      "比較計画SHA256": String(seed.comparison_plan_sha256 || ""),
     }));
   }
   if (rows.length !== requestedCount) throw new Error(`ADDITIONAL_PLAN_IDEAS_INSUFFICIENT:${rows.length}/${requestedCount}`);

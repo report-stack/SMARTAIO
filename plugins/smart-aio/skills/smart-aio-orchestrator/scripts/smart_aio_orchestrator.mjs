@@ -36,6 +36,7 @@ import { prepareNewsInbox, prepareRankingRequests } from "./runtime/news-ranking
 import { prepareAhrefsConnection } from "./runtime/ahrefs-preparation.mjs";
 import { evaluateStageReview, prepareStageReview } from "./runtime/quality-lifecycle.mjs";
 import { advanceArticleProductionLifecycle, createArticleProductionLifecycle } from "./runtime/article-production-lifecycle.mjs";
+import { normalizeArticleType, verifyComparisonPlan, verifyComparisonQualityReview, verifyComparisonLegalReview } from "./runtime/article-type.mjs";
 import {
   authorizeSkillChange,
   buildSkillChangeProposal,
@@ -56,6 +57,7 @@ import { auditStandardClientRun, verifyArticleDocumentReadbackEvidence } from ".
 import {
   prepareAdditionalPlanConfirmationIdeas,
   preparePlanConfirmationSheet,
+  preparePlanConfirmationMigration,
   selectNextApprovedPlan,
   validatePlanConfirmationCandidates,
 } from "./runtime/plan-confirmation-queue.mjs";
@@ -117,6 +119,8 @@ export const SMART_AIO_CAPABILITIES = Object.freeze([
   "recoverable-deletion",
   "four-stage-independent-quality-review",
   "five-stage-article-production-lifecycle",
+  "comparison-article-market-research-and-approval-gates",
+  "independent-comparison-quality-and-legal-review",
   "admin-approved-skill-improvement-loop",
   "evidence-based-production-readiness-gate",
   "client-scoped-scheduled-task-planning",
@@ -189,6 +193,7 @@ export async function runSmartAioCommand(command, input = {}) {
     case "prepare-client-production-sheet": return prepareClientProductionSheet(input);
     case "validate-client-production-sheet": return validateClientProductionSheet(input);
     case "prepare-plan-confirmation-sheet": return preparePlanConfirmationSheet(input);
+    case "prepare-plan-confirmation-migration": return preparePlanConfirmationMigration(input);
     case "validate-plan-confirmation-candidates": return validatePlanConfirmationCandidates(input);
     case "select-next-approved-plan": return selectNextApprovedPlan(input);
     case "prepare-additional-plan-confirmation-ideas": return prepareAdditionalPlanConfirmationIdeas(input);
@@ -253,6 +258,9 @@ export async function runSmartAioCommand(command, input = {}) {
     case "prepare-ahrefs": return prepareAhrefsConnection(input);
     case "create-article-lifecycle": return createArticleProductionLifecycle(input);
     case "advance-article-lifecycle": return advanceArticleProductionLifecycle(input.state, input.completion || {});
+    case "verify-comparison-plan": return verifyComparisonPlan(input, input.context || input);
+    case "verify-comparison-quality": return verifyComparisonQualityReview(input, input.context || input);
+    case "verify-comparison-legal": return verifyComparisonLegalReview(input, input.context || input);
     case "plan-skill": return planSkillDesign(input);
     case "evaluate-skill": return evaluateSkillDefinition(input);
     case "evaluate-skill-run": return evaluateSkillRun(input);

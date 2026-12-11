@@ -39,6 +39,7 @@ import { ARTICLE_PRODUCTION_STAGES } from "../skills/smart-aio-orchestrator/scri
 import { prepareArticleCompletionReport } from "../skills/smart-aio-orchestrator/scripts/runtime/completion-report.mjs";
 import { createDeletionPlan } from "../skills/smart-aio-orchestrator/scripts/runtime/deletion-plan.mjs";
 import { SMART_AIO_PLUGIN_VERSION } from "../skills/smart-aio-orchestrator/scripts/runtime/version.mjs";
+import { articleContentDigest, comparisonPlanDigest } from "../skills/smart-aio-orchestrator/scripts/runtime/article-type.mjs";
 import {
   evaluateStageReview,
   prepareStageReview,
@@ -49,6 +50,7 @@ import { createPerformanceReport, createReportSchedulePlan } from "../skills/sma
 import {
   prepareAdditionalPlanConfirmationIdeas,
   preparePlanConfirmationSheet,
+  preparePlanConfirmationMigration,
   selectNextApprovedPlan,
   validatePlanConfirmationCandidates,
 } from "../skills/smart-aio-orchestrator/scripts/runtime/plan-confirmation-queue.mjs";
@@ -99,6 +101,7 @@ function planConfirmationSheetEvidence(overrides = {}) {
     confirmation_status: "承認",
     confirmed_by: "client-1",
     confirmed_at: "2026-09-04T00:00:00.000Z",
+    article_type: "STANDARD_AIO",
     ...overrides,
   };
 }
@@ -277,6 +280,7 @@ function planQueueRow(order, overrides = {}) {
     "記事ID": "",
     "記事URL": "",
     "最終更新日": "",
+    "AIO記事型": "STANDARD_AIO",
     ...overrides,
   };
 }
@@ -292,6 +296,21 @@ test("plan confirmation queue is prepared as the client-facing article source", 
   assert.deepEqual(plan.type_values, ["ピラー", "クラスター"]);
   assert.ok(plan.queue_policy.includes("制作順"));
   assert.ok(plan.approval_status_values.includes("OK"));
+});
+
+test("existing plan confirmation rows receive an explicit standard mode without changing old columns", () => {
+  const oldHeaders = STANDARD_PLAN_CONFIRMATION_SHEET_COLUMNS.slice(0, 20);
+  const migration = preparePlanConfirmationMigration({
+    client_id: "C001", production_sheet_url: "https://docs.google.com/spreadsheets/d/example/edit",
+    headers: oldHeaders,
+    rows: [planQueueRow(1, { "記事ID": "ID-00001" }), planQueueRow(2, { "記事トピック": "", "記事タイトル案": "" })],
+  });
+  assert.equal(migration.status, "READY_FOR_PLAN_CONFIRMATION_MIGRATION");
+  assert.deepEqual(migration.header_updates.values, ["AIO記事型", "比較計画URL", "比較計画要約", "比較計画SHA256"]);
+  assert.deepEqual(migration.row_updates[0].values, ["STANDARD_AIO", "", "", ""]);
+  assert.equal(migration.article_json_updates[0].aio_article_type, "STANDARD_AIO");
+  assert.equal(preparePlanConfirmationMigration({ client_id: "C001", production_sheet_url: "https://docs.google.com/spreadsheets/d/example/edit", headers: STANDARD_PLAN_CONFIRMATION_SHEET_COLUMNS }).status, "NO_MIGRATION_REQUIRED");
+  assert.throws(() => preparePlanConfirmationMigration({ client_id: "C001", production_sheet_url: "https://docs.google.com/spreadsheets/d/example/edit", headers: ["bad"] }), /PLAN_CONFIRMATION_MIGRATION_HEADERS_UNEXPECTED/);
 });
 
 test("plan confirmation validates every row against duplicate risk before client approval", () => {
@@ -385,6 +404,7 @@ test("additional plan confirmation request appends the next fifty after existing
   }));
   const plan = prepareAdditionalPlanConfirmationIdeas({
     client_id: "C001",
+    article_type: "STANDARD_AIO",
     production_sheet_url: "https://docs.google.com/spreadsheets/d/example/edit",
     existing_plan_confirmation_rows: existingRows,
     seed_topics: seedTopics,
@@ -677,6 +697,7 @@ function validArticleIdeaInput(overrides = {}) {
   };
   return {
     client_id: "C001",
+    article_type: "STANDARD_AIO",
     ideas: [idea],
     existingArticles: [],
     publishedSiteArticles: [],
@@ -727,6 +748,7 @@ test("article idea validation and article preparation require user plan confirma
   const article = {
     client_id: "C001",
     article_id: "ID-00001",
+    aio_article_type: "STANDARD_AIO",
     title: "AIO対策は診断から始める｜企業サイト改善の7つの確認項目",
     category: "AIO対策",
     responsibilityLabel: "AIO初期診断｜AIO準備度判断｜情報明確性確認,出典更新確認,FAQ構造確認,AI引用計測｜SEO役割整理,改善順位設定",
@@ -740,6 +762,7 @@ test("article idea validation and article preparation require user plan confirma
   };
   const prepareInput = {
     client_id: "C001",
+    article_type: "STANDARD_AIO",
     article,
     content_version: "v1",
     plan_review: {
@@ -789,6 +812,54 @@ test("article idea validation and article preparation require user plan confirma
     },
   });
   assert.equal(prepared.status, "READY_FOR_CHAT_GENERATION");
+});
+
+test("comparison approval made before article ID allocation remains bound after finalization", async () => {
+  const confirmationId = "C001-PLAN-001";
+  const scope = { client_id: "C001", confirmation_id: confirmationId, content_version: "v1" };
+  const plan = {
+    ...scope, reader_question: "どのサービスが合うか", unique_angle: "費用条件別の比較",
+    services: [
+      { service_id: "client", name: "顧客サービス", is_client: true, source_ids: ["client-source"] },
+      { service_id: "other", name: "他社サービス", is_client: false, source_ids: ["other-source"] },
+    ],
+    axes: [{ axis_id: "price", label: "料金", reader_reason: "費用を比較するため" }],
+  };
+  const sheet = {
+    ...planConfirmationSheetEvidence(), confirmation_id: confirmationId, article_type: "COMPARISON_AIO",
+    confirmed_by: "person-1", confirmed_at: "2026-12-11T01:00:00Z",
+    comparison_plan_url: "https://drive.google.com/file/d/plan/view", comparison_plan_sha256: comparisonPlanDigest(plan),
+    readback_method: "GOOGLE_SHEETS_RANGE", reloaded_after_write: true, readback_at: "2026-12-11T01:01:00Z",
+  };
+  const confirmation = {
+    confirmed: true, client_id: "C001", article_type: "COMPARISON_AIO", title: validArticleIdeaInput().ideas[0].title,
+    article_category: "AIO対策", hashtags: "AIO対策,AI検索対策", user_id: "person-1", plan_confirmation_sheet: sheet,
+  };
+  const approval = { ...scope, status: "APPROVED", approved_actor_type: "HUMAN", approved_by: "person-1",
+    approved_at: "2026-12-11T01:00:00Z", service_ids: ["client", "other"], axis_ids: ["price"], plan_confirmation_sheet: sheet };
+  const input = validArticleIdeaInput({
+    article_type: "COMPARISON_AIO", content_version: "v1", article_plan_confirmation: confirmation,
+    market_research: { ...scope, researched_at: "2026-12-11T00:00:00Z", sources: [
+      { source_id: "client-source", url: "https://client.example/price" },
+      { source_id: "other-source", url: "https://other.example/price" },
+    ] },
+    comparison_plan: plan, comparison_plan_approval: approval,
+  });
+  const validation = validateStandardArticleIdeaOutput(input);
+  assert.equal(validation.status, "VALID");
+  const finalized = await finalizeStandardArticleIdeaOutput({ ...input, validation });
+  const json = JSON.parse(finalized.json_content);
+  assert.equal(json.aio_article_type, "COMPARISON_AIO");
+  assert.equal(json.comparison_plan_confirmation_id, confirmationId);
+  assert.equal(json.comparison_plan_sha256, sheet.comparison_plan_sha256);
+  const article = { ...json, client_id: "C001", article_id: finalized.article_id };
+  const prepared = await prepareArticleRun({
+    ...input, article, article_plan_confirmation: { ...confirmation, article_id: finalized.article_id },
+    plan_review: { client_id: "C001", article_id: finalized.article_id, content_version: "v1", review_type: "OUTLINE",
+      result: "PASS", reviewed_by: "Smart AIO独立レビューAI", producer_run_id: "writer-1", reviewer_run_id: "outline-1",
+      reviewed_at: "2026-12-11T01:30:00Z" },
+  });
+  assert.equal(prepared.article_type, "COMPARISON_AIO");
 });
 
 test("article record updates keep article detail and meta description identical", () => {
@@ -1057,6 +1128,8 @@ function completionReportFixture(overrides = {}) {
   return {
     client_id: "CLUTCH",
     article_id: articleId,
+    article_type: "STANDARD_AIO",
+    article_json: { aio_article_type: "STANDARD_AIO" },
     smart_aio_plugin_version: SMART_AIO_PLUGIN_VERSION,
     title: "AIO対策は施策より先に診断",
     meta_description: "AIO対策の初期診断記事",
@@ -1492,6 +1565,81 @@ test("completion report requires SMARTAIO Drive scope evidence", () => {
   assert.equal(result.required_links.image_storage, "https://drive.google.com/drive/folders/image-folder");
 });
 
+test("comparison completion report requires approved plan, independent reviews and final Doc digest", () => {
+  const base = completionReportFixture();
+  const content = "サービスAとサービスBの料金条件を同じ軸で比較する。";
+  const hash = articleContentDigest(content);
+  const scope = { client_id: base.client_id, article_id: base.article_id, content_version: "v1" };
+  const plan = {
+    ...scope, reader_question: "料金条件の違いは何か", unique_angle: "初期費用と月額費用の比較",
+    services: [
+      { service_id: "client", name: "サービスA", is_client: true, source_ids: ["a"] },
+      { service_id: "other", name: "サービスB", is_client: false, source_ids: ["b"] },
+    ],
+    axes: [{ axis_id: "price", label: "料金", reader_reason: "総費用を判断するため" }],
+  };
+  const planHash = comparisonPlanDigest(plan);
+  const sheet = {
+    sheet_name: "企画確認", production_sheet_url: base.updated_sheet_url, row: 3,
+    confirmation_id: "CLUTCH-PLAN-001", article_type: "COMPARISON_AIO", confirmation_status: "承認",
+    confirmed_by: "person-1", confirmed_at: "2026-12-11T01:00:00Z",
+    comparison_plan_url: "https://drive.google.com/file/d/plan/view", comparison_plan_sha256: planHash,
+    readback_method: "GOOGLE_SHEETS_RANGE", reloaded_after_write: true, readback_at: "2026-12-11T01:01:00Z",
+  };
+  const quality = {
+    ...scope, result: "PASS", review_run_id: "quality-1", reviewer_model: "quality-ai", reviewer_role: "INDEPENDENT_EVALUATOR",
+    reviewed_content_sha256: hash, service_ids: ["client", "other"], axis_ids: ["price"],
+    sources_checked: ["a", "b"], unverified_claims: [],
+    checks: Object.fromEntries(["prep_and_logic", "heading_alignment", "clear_subjects", "natural_japanese", "specificity",
+      "reader_questions_answered", "source_accuracy", "equal_axes", "neutrality", "original_wording"].map((key) => [key, true])),
+    artifact_readback: { url: "https://drive.google.com/file/d/quality/view", reloaded_after_write: true, review_run_id: "quality-1", reviewed_content_sha256: hash },
+  };
+  const legal = {
+    ...scope, result: "PASS", review_run_id: "legal-1", reviewer_model: "legal-ai", reviewer_role: "LEGAL_REVIEWER",
+    reviewed_content_sha256: hash, reviewed_at: "2026-12-11T02:00:00Z", issues: [],
+    checks: { comparative_claims: true, unsupported_claims: true, rights_and_quotation: true, reputation_risk: true },
+    artifact_readback: { url: "https://drive.google.com/file/d/legal/view", reloaded_after_write: true, review_run_id: "legal-1", reviewed_content_sha256: hash },
+  };
+  const comparisonEvidence = {
+    market_research: { ...scope, researched_at: "2026-12-11T00:00:00Z", sources: [
+      { source_id: "a", url: "https://a.example/price" }, { source_id: "b", url: "https://b.example/price" },
+    ] },
+    comparison_plan: plan,
+    comparison_plan_approval: { ...scope, status: "APPROVED", approved_actor_type: "HUMAN", approved_by: "person-1",
+      approved_at: "2026-12-11T01:00:00Z", service_ids: ["client", "other"], axis_ids: ["price"], plan_confirmation_sheet: sheet },
+    article_plan_confirmation: { article_type: "COMPARISON_AIO", plan_confirmation_sheet: sheet },
+    producer_run_id: "writer-1", comparison_quality_review: quality, legal_review: legal,
+    document_text_readback: { document_id: "doc123", reloaded_after_write: true, content },
+  };
+  const fixture = {
+    ...base, article_type: "COMPARISON_AIO", content_version: "v1",
+    article_json: { aio_article_type: "COMPARISON_AIO", content_version: "v1", comparison_plan_sha256: planHash, comparison_plan_url: sheet.comparison_plan_url },
+    document_persistence: { ...base.document_persistence, expected_sha256: hash, readback_sha256: hash },
+    article_document_readback: { ...base.article_document_readback, readback_sha256: hash },
+    comparison_evidence: comparisonEvidence,
+    standard_run_audit: { ...base.standard_run_audit, actual_checkpoints: [
+      ...base.standard_run_audit.actual_checkpoints,
+      ...["comparison_market_research_verified", "comparison_plan_human_approved", "comparison_quality_review_verified",
+        "comparison_legal_review_verified", "comparison_final_document_digest_verified"].map((key) => ({ key, status: "PASS" })),
+    ] },
+  };
+  const report = prepareArticleCompletionReport(fixture);
+  assert.equal(report.article_type, "COMPARISON_AIO");
+  assert.equal(report.comparison_evidence.final_content_sha256, hash);
+  assert.equal(report.standard_run_audit.status, "COMPARISON_CLIENT_RUN_AUDIT_PASS");
+  assert.throws(() => prepareArticleCompletionReport({ ...fixture, comparison_evidence: { ...comparisonEvidence, legal_review: undefined } }), /COMPARISON_LEGAL_REVIEW/);
+  assert.throws(() => prepareArticleCompletionReport({ ...fixture, comparison_evidence: { ...comparisonEvidence, document_text_readback: { ...comparisonEvidence.document_text_readback, content: "変更後" } } }), /COMPLETION_REPORT_COMPARISON_DOCUMENT_TEXT_MISMATCH/);
+  assert.throws(() => prepareArticleCompletionReport({ ...fixture, article_type: undefined }), /article_type_REQUIRED/);
+  const finalApproval = { ...scope, stage: "FINAL_APPROVAL", approval_status: "APPROVED", approver_user_id: "editor@example.com",
+    approver_role: "admin", approver_organization: "INTERNAL", approved_at: "2026-12-11T03:00:00Z" };
+  assert.throws(() => prepareArticleCompletionReport({ ...fixture, workflow_status: "READY_TO_PUBLISH", final_approval: finalApproval }), /internal_approver_profile.email_address_REQUIRED/);
+  const approvedReport = prepareArticleCompletionReport({ ...fixture, workflow_status: "READY_TO_PUBLISH", final_approval: finalApproval,
+    internal_approver_identity: { connected_profile: { source: "GOOGLE_DRIVE_GET_PROFILE", email_address: "editor@example.com", retrieved_at: "2026-12-11T03:00:00Z" },
+      internal_approver_registry: { source: "INTERNAL_APPROVER_REGISTRY", authorized_emails: ["editor@example.com"], retrieved_at: "2026-12-11T03:00:00Z" } },
+  });
+  assert.equal(approvedReport.workflow_status, "READY_TO_PUBLISH");
+});
+
 test("completion report requires Google Doc readback markers images and links", () => {
   const fixture = completionReportFixture();
   assert.throws(
@@ -1676,6 +1824,7 @@ test("standard client run audit catches skipped operational checkpoints", () => 
   const result = auditStandardClientRun({
     client_id: "SMAREGI",
     article_id: "ID-00002",
+    article_type: "STANDARD_AIO",
     evidence: {
       smartaio_client_folder_direct_child: true,
       folder_structure_verified: true,
