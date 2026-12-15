@@ -225,9 +225,17 @@ export function validatePlanConfirmationCandidates(input = {}) {
     const errors = [];
     const duplicateWarnings = [];
     for (const key of ["confirmation_id", "type", "pillar", "cluster", "title", "keywords", "search_intent", "ai_citation_strategy", "article_category", "hashtags"]) {
-      if (!row[key]) errors.push(`${key}_REQUIRED`);
+      if (!row[key] && !(key === "cluster" && row.type === "ピラー")) errors.push(`${key}_REQUIRED`);
     }
     if (!["ピラー", "クラスター"].includes(row.type)) errors.push("type_MUST_BE_PILLAR_OR_CLUSTER");
+    if (!row.article_type) errors.push("article_type_REQUIRED");
+    else {
+      try { requireArticleType(row.article_type); }
+      catch { errors.push("article_type_INVALID"); }
+    }
+    if (row.article_type === "COMPARISON_AIO" && (!row.comparison_plan_url || !row.comparison_plan_sha256)) {
+      duplicateWarnings.push("COMPARISON_PLAN_RESEARCH_REQUIRED");
+    }
     const titleKey = row.title.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
     const keywordKey = row.keywords.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
     if (titleKey) {
@@ -261,7 +269,7 @@ export function validatePlanConfirmationCandidates(input = {}) {
       errors: Object.freeze(errors),
       warnings: Object.freeze(duplicateWarnings),
       duplicate_check: duplicateCheck,
-      can_request_client_confirmation: errors.length === 0,
+      can_request_client_confirmation: errors.length === 0 && !duplicateWarnings.includes("COMPARISON_PLAN_RESEARCH_REQUIRED"),
     });
   });
   const blocked = results.filter((item) => item.status === "BLOCKED");
@@ -273,6 +281,35 @@ export function validatePlanConfirmationCandidates(input = {}) {
     blocked_count: blocked.length,
     review_required_count: reviewRequired.length,
     results: Object.freeze(results),
+  });
+}
+
+export function validateInitialPlanConfirmationBatch(input = {}) {
+  const clientId = requireText(input.client_id, "client_id");
+  const productionSheetUrl = requireText(input.production_sheet_url, "production_sheet_url");
+  const rows = input.plan_confirmation_rows || input.rows || [];
+  validateRowsScope(rows, clientId);
+  const populated = rows.map(normalizePlanConfirmationRow).filter((row) => row.title || row.topic || row.confirmation_id);
+  const validation = validatePlanConfirmationCandidates({ ...input, plan_confirmation_rows: populated });
+  const errors = [];
+  if (populated.length !== 50) errors.push(`INITIAL_PLAN_BATCH_REQUIRES_50:${populated.length}`);
+  const orders = populated.map((row) => row.production_order);
+  if (new Set(orders).size !== orders.length || orders.some((order) => order < 1 || order > 50)) errors.push("INITIAL_PLAN_BATCH_ORDER_INVALID");
+  const ids = populated.map((row) => row.confirmation_id);
+  if (new Set(ids).size !== ids.length) errors.push("INITIAL_PLAN_BATCH_CONFIRMATION_ID_DUPLICATED");
+  if (validation.blocked_count) errors.push(`INITIAL_PLAN_BATCH_BLOCKED_ROWS:${validation.blocked_count}`);
+  const readback = input.sheet_readback || {};
+  if (readback.method !== "GOOGLE_SHEETS_RANGE" || readback.reloaded_after_write !== true ||
+    String(readback.production_sheet_url || "") !== productionSheetUrl ||
+    Number(readback.row_count) !== 50) errors.push("INITIAL_PLAN_BATCH_SHEET_READBACK_REQUIRED");
+  return Object.freeze({
+    client_id: clientId,
+    status: errors.length ? "INITIAL_PLAN_BATCH_INVALID" : "INITIAL_PLAN_BATCH_VALID",
+    errors: Object.freeze(errors),
+    checked_count: populated.length,
+    comparison_research_pending_count: validation.results.filter((row) => row.warnings.includes("COMPARISON_PLAN_RESEARCH_REQUIRED")).length,
+    approval_ready_count: validation.results.filter((row) => row.can_request_client_confirmation).length,
+    candidate_validation: validation,
   });
 }
 

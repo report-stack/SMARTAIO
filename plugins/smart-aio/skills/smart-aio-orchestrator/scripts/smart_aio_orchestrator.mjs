@@ -60,6 +60,7 @@ import {
   preparePlanConfirmationMigration,
   selectNextApprovedPlan,
   validatePlanConfirmationCandidates,
+  validateInitialPlanConfirmationBatch,
 } from "./runtime/plan-confirmation-queue.mjs";
 import { createPerformanceReport, createReportSchedulePlan } from "./runtime/performance-reporting.mjs";
 import { analyzePerformanceFeedback, proposePerformanceSkillUpdate } from "./runtime/performance-feedback-loop.mjs";
@@ -195,6 +196,7 @@ export async function runSmartAioCommand(command, input = {}) {
     case "prepare-plan-confirmation-sheet": return preparePlanConfirmationSheet(input);
     case "prepare-plan-confirmation-migration": return preparePlanConfirmationMigration(input);
     case "validate-plan-confirmation-candidates": return validatePlanConfirmationCandidates(input);
+    case "validate-initial-plan-batch": return validateInitialPlanConfirmationBatch(input);
     case "select-next-approved-plan": return selectNextApprovedPlan(input);
     case "prepare-additional-plan-confirmation-ideas": return prepareAdditionalPlanConfirmationIdeas(input);
     case "prepare-client-source-register": return prepareClientSourceRegister(input);

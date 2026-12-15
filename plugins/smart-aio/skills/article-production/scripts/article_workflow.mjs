@@ -591,6 +591,11 @@ export async function buildStandardArticleIdeaPrompt(input) {
 指定トピック：「${input.specifiedTopic}」`;
   }
 
+  if (input.initial_batch === true) {
+    if (input.specifiedTopic) throw new Error("INITIAL_BATCH_SPECIFIED_TOPIC_CONFLICT");
+    prompt += `\n\n# 初回企画確認バッチ（保護プロンプト外の運用指示）\n新規クライアントの初回企画として、重複しないSEO記事案を必ず50件作成してください。articles配列の要素数は50件です。ピラーとクラスターの検索意図を分け、すべての案に記事カテゴリ、ハッシュタグ、責任ラベルを設定してください。比較記事型では各案の比較対象・比較軸を承認するまで本文を作成しません。`;
+  }
+
   prompt += `\n\n# スラッグ生成（必須）
 各記事のJSONに「slug」フィールドを必ず含めてください。
 - 記事タイトル（title）の内容を表す英語スラッグにすること
@@ -707,6 +712,7 @@ export function validateStandardArticleIdeaOutput({
   articleCategories = [],
   article_plan_confirmation,
   currentYear = new Date().getFullYear(),
+  initial_batch = false,
 }) {
   const clientId = requireText(client_id, "client_id");
   const articleType = requireArticleType(article_type);
@@ -717,6 +723,13 @@ export function validateStandardArticleIdeaOutput({
   const siteDuplicateDecisions = [];
   const articleCategoryRegistry = normalizeArticleCategoryRegistry(articleCategories);
   if (values.length === 0) errors.push("記事案の生成に失敗しました。");
+  if (initial_batch === true && values.length !== 50) errors.push(`INITIAL_PLAN_BATCH_REQUIRES_50:${values.length}`);
+  const ideaTitles = new Set();
+  for (const idea of values) {
+    const title = String(idea?.title || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+    if (title && ideaTitles.has(title)) errors.push(`DUPLICATE_INITIAL_PLAN_TITLE:${idea.title}`);
+    ideaTitles.add(title);
+  }
 
   const validPillars = (pillarKeywords.length ? pillarKeywords : plan?.targetPillars || [])
     .map((pillar) => String(pillar?.keyword || "").trim())

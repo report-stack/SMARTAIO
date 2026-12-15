@@ -29,6 +29,7 @@ import {
 } from "../skills/smart-aio-orchestrator/scripts/runtime/system-contract.mjs";
 import {
   allocateStandardArticleId,
+  buildStandardArticleIdeaPrompt,
   finalizeStandardArticleIdeaOutput,
   prepareArticleRun,
   selectInternalLinkCandidates,
@@ -53,6 +54,7 @@ import {
   preparePlanConfirmationMigration,
   selectNextApprovedPlan,
   validatePlanConfirmationCandidates,
+  validateInitialPlanConfirmationBatch,
 } from "../skills/smart-aio-orchestrator/scripts/runtime/plan-confirmation-queue.mjs";
 import { prepareStandardImageSet } from "../skills/smart-aio-orchestrator/scripts/runtime/content-runtime.mjs";
 import { analyzePerformanceFeedback, proposePerformanceSkillUpdate } from "../skills/smart-aio-orchestrator/scripts/runtime/performance-feedback-loop.mjs";
@@ -298,6 +300,31 @@ test("plan confirmation queue is prepared as the client-facing article source", 
   assert.ok(plan.approval_status_values.includes("OK"));
 });
 
+test("initial planning requires fifty ideas and fifty persisted rows", async () => {
+  const sheetUrl = "https://docs.google.com/spreadsheets/d/example/edit";
+  const readback = { method: "GOOGLE_SHEETS_RANGE", reloaded_after_write: true, production_sheet_url: sheetUrl, row_count: 50 };
+  const prompt = await buildStandardArticleIdeaPrompt({ initial_batch: true, articleCategories: [{ name: "POSレジ比較", slug: "pos-comparison" }] });
+  assert.match(prompt.content_prompt, /articles配列の要素数は50件/);
+  const ideas = validateStandardArticleIdeaOutput({ client_id: "C001", article_type: "STANDARD_AIO", initial_batch: true, ideas: [], articleCategories: [{ name: "POSレジ比較", slug: "pos-comparison" }] });
+  assert.ok(ideas.retry_errors.includes("INITIAL_PLAN_BATCH_REQUIRES_50:0"));
+  const fortyNine = Array.from({ length: 49 }, (_, index) => planQueueRow(index + 1));
+  const incomplete = validateInitialPlanConfirmationBatch({ client_id: "C001", production_sheet_url: sheetUrl, sheet_readback: readback, plan_confirmation_rows: fortyNine });
+  assert.equal(incomplete.status, "INITIAL_PLAN_BATCH_INVALID");
+  assert.ok(incomplete.errors.includes("INITIAL_PLAN_BATCH_REQUIRES_50:49"));
+  const complete = validateInitialPlanConfirmationBatch({ client_id: "C001", production_sheet_url: sheetUrl, sheet_readback: readback, plan_confirmation_rows: [...fortyNine, planQueueRow(50)] });
+  assert.equal(complete.status, "INITIAL_PLAN_BATCH_VALID");
+  assert.equal(complete.checked_count, 50);
+});
+
+test("comparison ideas without researched plans cannot be requested for approval", () => {
+  const sheetUrl = "https://docs.google.com/spreadsheets/d/example/edit";
+  const rows = Array.from({ length: 50 }, (_, index) => planQueueRow(index + 1, { "AIO記事型": "COMPARISON_AIO" }));
+  const result = validateInitialPlanConfirmationBatch({ client_id: "C001", production_sheet_url: sheetUrl, sheet_readback: { method: "GOOGLE_SHEETS_RANGE", reloaded_after_write: true, production_sheet_url: sheetUrl, row_count: 50 }, plan_confirmation_rows: rows });
+  assert.equal(result.status, "INITIAL_PLAN_BATCH_VALID");
+  assert.equal(result.comparison_research_pending_count, 50);
+  assert.equal(result.approval_ready_count, 0);
+});
+
 test("existing plan confirmation rows receive an explicit standard mode without changing old columns", () => {
   const oldHeaders = STANDARD_PLAN_CONFIRMATION_SHEET_COLUMNS.slice(0, 20);
   const migration = preparePlanConfirmationMigration({
@@ -541,6 +568,7 @@ test("site title validation requires user confirmation before onboarding complet
   assert.equal(waiting.status, "AWAITING_SITE_TITLE_CONFIRMATION");
   assert.equal(waiting.write_allowed, false);
   assert.equal(waiting.confirmation_required, true);
+  assert.deepEqual(Object.keys(waiting.sheet_updates), ["C7", "C8", "C9"]);
 
   const confirmed = validateStandardSiteTitleOutput({
     ...base,
@@ -566,6 +594,13 @@ test("site title validation requires user confirmation before onboarding complet
   assert.equal(complete.status, "CLIENT_ONBOARDING_COMPLETE");
   assert.equal(complete.article_planning_allowed, true);
   assert.equal(complete.news_settings_template_required, false);
+});
+
+test("production template leaves the profile description input cell writable", () => {
+  const workbook = resolve(dirname(fileURLToPath(import.meta.url)), "../assets/Smart_AIO_クライアント別記事制作シート_テンプレート.xlsx");
+  const xml = execFileSync("python3", ["-c", "import sys,zipfile;print(zipfile.ZipFile(sys.argv[1]).read('xl/worksheets/sheet1.xml').decode())", workbook], { encoding: "utf8" });
+  assert.match(xml, /<x:mergeCell ref="C24:I24"/);
+  assert.doesNotMatch(xml, /<x:mergeCell ref="B24:I24"/);
 });
 
 test("new client news settings template is disabled and client scoped", () => {

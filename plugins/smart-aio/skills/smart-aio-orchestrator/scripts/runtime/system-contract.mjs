@@ -492,7 +492,7 @@ export function prepareClientProductionSheet(input) {
     sheets: Object.freeze({
       基本情報: Object.freeze({
         content_cells: BASIC_INFO_CELLS,
-        title_cells: Object.freeze(["C6", "C7", "C8"]),
+        title_cells: Object.freeze(["C7", "C8", "C9"]),
         profile_widget_cells: Object.freeze({
           site_name: "C22",
           author_name: "C23",
@@ -790,7 +790,7 @@ export function validateStandardSiteTitleOutput(input) {
       ? "記事制作シートの基本情報・カテゴリ・ピラー・サイトタイトル3案を確認し、この方向性で記事企画へ進めてよいか回答してください。"
       : null,
     confirmation,
-    sheet_updates: Object.freeze({ C6: values[0] || "", C7: values[1] || "", C8: values[2] || "" }),
+    sheet_updates: Object.freeze({ C7: values[0] || "", C8: values[1] || "", C9: values[2] || "" }),
   });
 }
 
